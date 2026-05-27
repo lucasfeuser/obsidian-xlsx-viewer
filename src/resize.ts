@@ -2,8 +2,8 @@
  * Column and row resize for the xlsx-viewer table.
  *
  * Provides:
- *   - Hover near a column header's right edge (or row header's bottom edge)
- *     → cursor changes to col-resize / row-resize.
+ *   - Hover near ANY cell's right edge → cursor becomes col-resize.
+ *   - Hover near ANY cell's bottom edge → cursor becomes row-resize.
  *   - Click-drag to resize live.
  *   - Double-click to auto-fit using canvas.measureText.
  *
@@ -108,42 +108,64 @@ export function attachResize(
   interface RowHandle { kind: 'row', rowIndex: number }
   type HitResult = ColHandle | RowHandle | null
 
-  function hitTest(e: MouseEvent): HitResult {
-    const el = e.target as Element | null
+  /**
+   * Find the nearest <th> or <td> that carries data-row or data-col,
+   * starting from the element under the cursor.
+   * Uses elementFromPoint so it works even when the event target is a child
+   * text node or inline element inside a cell.
+   */
+  function findCell(clientX: number, clientY: number): HTMLTableCellElement | null {
+    // elementFromPoint gives us the topmost element at that coordinate, which
+    // may be a <span> or text wrapper inside a cell — walk up to find the cell.
+    const el = document.elementFromPoint(clientX, clientY)
     if (!el)
       return null
-
-    // Walk up to find a table header
     let node: Element | null = el
-    for (let i = 0; i < 4 && node; i++) {
-      if (node.tagName === 'TH') {
-        const th = node as HTMLTableCellElement
-        const rect = th.getBoundingClientRect()
-
-        // Check for column header right-edge handle
-        if (th.classList.contains('xlsx-viewer-header-cell')) {
-          const colAttr = th.getAttribute('data-col')
-          if (colAttr !== null) {
-            if (e.clientX >= rect.right - HANDLE_HIT) {
-              return { kind: 'col', colIndex: Number(colAttr) }
-            }
-          }
-        }
-
-        // Check for row header bottom-edge handle
-        if (th.classList.contains('xlsx-viewer-row-header')) {
-          const rowAttr = th.getAttribute('data-row')
-          if (rowAttr !== null) {
-            if (e.clientY >= rect.bottom - HANDLE_HIT) {
-              return { kind: 'row', rowIndex: Number(rowAttr) }
-            }
-          }
-        }
-
-        break
+    for (let i = 0; i < 5 && node && node !== tableEl; i++) {
+      if (node.tagName === 'TD' || node.tagName === 'TH') {
+        const cell = node as HTMLTableCellElement
+        // Must belong to our table
+        if (tableEl.contains(cell))
+          return cell
       }
       node = node.parentElement
     }
+    return null
+  }
+
+  function hitTest(clientX: number, clientY: number): HitResult {
+    const cell = findCell(clientX, clientY)
+    if (!cell)
+      return null
+
+    const rect = cell.getBoundingClientRect()
+
+    // Near right edge → column resize.
+    // For merged cells (colSpan > 1) the right edge belongs to the last column
+    // in the merge, not the anchor data-col.
+    const nearRight = clientX >= rect.right - HANDLE_HIT
+    const nearBottom = clientY >= rect.bottom - HANDLE_HIT
+
+    // Prefer col-resize when both edges are near (corner of cell), matching
+    // Excel / Google Sheets behaviour.
+    if (nearRight) {
+      const colAttr = cell.getAttribute('data-col')
+      if (colAttr !== null) {
+        const anchorCol = Number(colAttr)
+        const lastCol = anchorCol + (cell.colSpan > 1 ? cell.colSpan - 1 : 0)
+        return { kind: 'col', colIndex: lastCol }
+      }
+    }
+
+    if (nearBottom) {
+      const rowAttr = cell.getAttribute('data-row')
+      if (rowAttr !== null) {
+        const anchorRow = Number(rowAttr)
+        const lastRow = anchorRow + (cell.rowSpan > 1 ? cell.rowSpan - 1 : 0)
+        return { kind: 'row', rowIndex: lastRow }
+      }
+    }
+
     return null
   }
 
@@ -222,7 +244,18 @@ export function attachResize(
       return
     }
 
-    const hit = hitTest(e)
+    // Only show resize cursor when the pointer is inside the table bounds.
+    // When the mouse is outside the table we don't want to interfere with
+    // whatever element is underneath (document-level listener).
+    if (!tableEl.matches(':hover')) {
+      if (hoverHandle) {
+        tableEl.style.cursor = ''
+        hoverHandle = null
+      }
+      return
+    }
+
+    const hit = hitTest(e.clientX, e.clientY)
     if (hit) {
       tableEl.style.cursor = hit.kind === 'col' ? 'col-resize' : 'row-resize'
       hoverHandle = { kind: hit.kind }
@@ -238,12 +271,14 @@ export function attachResize(
   function onMousedown(e: MouseEvent): void {
     if (e.button !== 0)
       return
-    const hit = hitTest(e)
+    const hit = hitTest(e.clientX, e.clientY)
     if (!hit)
       return
 
     e.preventDefault()
-    e.stopPropagation()  // prevent selection handler from firing on header edges
+    // Stop propagation so the selection handler (bubble phase) doesn't start
+    // a drag-select when the user is intending to resize.
+    e.stopPropagation()
 
     if (hit.kind === 'col') {
       drag = {
@@ -268,7 +303,7 @@ export function attachResize(
   }
 
   function onDblclick(e: MouseEvent): void {
-    const hit = hitTest(e)
+    const hit = hitTest(e.clientX, e.clientY)
     if (!hit)
       return
     e.preventDefault()
