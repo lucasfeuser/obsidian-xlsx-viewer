@@ -5,6 +5,7 @@ export interface RenderState {
   scrollEl: HTMLElement | null
   tableEl: HTMLTableElement | null
   tbodyEl: HTMLTableSectionElement | null
+  colgroupEl: HTMLTableColElement | null
   snapshots: SheetSnapshot[] | null
   activeSheetIndex: number
 }
@@ -15,6 +16,7 @@ export function createRenderState(containerEl: HTMLElement): RenderState {
     scrollEl: null,
     tableEl: null,
     tbodyEl: null,
+    colgroupEl: null,
     snapshots: null,
     activeSheetIndex: 0,
   }
@@ -43,6 +45,7 @@ export function build(
 
   state.tableEl = renderTable(state.scrollEl, sheet)
   state.tbodyEl = state.tableEl.tBodies[0] ?? null
+  state.colgroupEl = state.tableEl.querySelector('colgroup') as HTMLTableColElement | null
 }
 
 /**
@@ -105,6 +108,20 @@ export function diff(
 
 function renderTable(scrollEl: HTMLElement, sheet: SheetSnapshot): HTMLTableElement {
   const table = scrollEl.createEl('table', { cls: 'xlsx-viewer-table' })
+
+  // <colgroup> — one <col> per data column (plus the row-header col).
+  // The resize handler sets widths on these elements so column widths apply
+  // uniformly without needing to touch every <td> in the column.
+  const colgroup = table.createEl('colgroup')
+  // Row-header col (the "1 2 3..." sticky column)
+  colgroup.createEl('col', { cls: 'xlsx-viewer-col-row-header' })
+  for (let c = 0; c < sheet.maxCol; c++) {
+    const col = colgroup.createEl('col')
+    col.setAttribute('data-col-index', String(c))
+    const colMeta = sheet.cols[c]
+    if (colMeta?.width)
+      col.style.width = `${colMeta.width}px`
+  }
 
   // Column header row: blank corner + A, B, C, ...
   const thead = table.createTHead()
@@ -180,35 +197,32 @@ function renderCell(cell: CellSnapshot): HTMLTableCellElement {
   return td
 }
 
+/**
+ * Apply (or clear) every styleable property on the element.
+ *
+ * We always write every property — not just the truthy ones — so that when a
+ * cell transitions from "has fontFamily" to "no fontFamily" (e.g. the user
+ * reverts a custom font back to the workbook default in Excel), the inline
+ * style on a reused element is properly cleared rather than left stale.
+ *
+ * In practice, rows that change are replaced via replaceChild so the <td> is
+ * always fresh. But writing explicit empty-strings is cheap and eliminates an
+ * entire class of "stuck style" bugs defensively.
+ */
 function applyStyle(el: HTMLElement, style: CellStyle | undefined): void {
-  if (!style)
-    return
-  if (style.bg)
-    el.style.backgroundColor = style.bg
-  if (style.fg)
-    el.style.color = style.fg
-  if (style.bold)
-    el.style.fontWeight = 'bold'
-  if (style.italic)
-    el.style.fontStyle = 'italic'
-  if (style.underline)
-    el.style.textDecoration = 'underline'
-  if (style.alignH)
-    el.style.textAlign = style.alignH
-  if (style.alignV)
-    el.style.verticalAlign = style.alignV
-  if (style.borderTop)
-    el.style.borderTop = style.borderTop
-  if (style.borderRight)
-    el.style.borderRight = style.borderRight
-  if (style.borderBottom)
-    el.style.borderBottom = style.borderBottom
-  if (style.borderLeft)
-    el.style.borderLeft = style.borderLeft
-  if (style.fontFamily)
-    el.style.fontFamily = style.fontFamily
-  if (style.fontSize)
-    el.style.fontSize = `${style.fontSize}px`
+  el.style.backgroundColor = style?.bg ?? ''
+  el.style.color = style?.fg ?? ''
+  el.style.fontWeight = style?.bold ? 'bold' : ''
+  el.style.fontStyle = style?.italic ? 'italic' : ''
+  el.style.textDecoration = style?.underline ? 'underline' : ''
+  el.style.textAlign = style?.alignH ?? ''
+  el.style.verticalAlign = style?.alignV ?? ''
+  el.style.borderTop = style?.borderTop ?? ''
+  el.style.borderRight = style?.borderRight ?? ''
+  el.style.borderBottom = style?.borderBottom ?? ''
+  el.style.borderLeft = style?.borderLeft ?? ''
+  el.style.fontFamily = style?.fontFamily ?? ''
+  el.style.fontSize = style?.fontSize ? `${style.fontSize}px` : ''
 }
 
 function absorbedSetForRow(merges: MergeRange[], rowIndex: number): Set<number> {
