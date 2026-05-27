@@ -221,6 +221,17 @@ export function attachSelection(
 
   // ---------- wire up ----------
 
+  // Make the table focusable so document.activeElement === tableEl after
+  // a click. The copy handler uses this to know whether Cmd+C originated
+  // inside our view.
+  tableEl.tabIndex = 0
+  tableEl.style.outline = 'none' // suppress default focus ring
+
+  function onMousedownFocus(): void {
+    tableEl.focus({ preventScroll: true })
+  }
+
+  tableEl.addEventListener('mousedown', onMousedownFocus)
   tableEl.addEventListener('mousedown', onMousedown)
   document.addEventListener('mousemove', onMousemove)
   document.addEventListener('mouseup', onMouseup)
@@ -230,6 +241,7 @@ export function attachSelection(
 
   return {
     dispose() {
+      tableEl.removeEventListener('mousedown', onMousedownFocus)
       tableEl.removeEventListener('mousedown', onMousedown)
       document.removeEventListener('mousemove', onMousemove)
       document.removeEventListener('mouseup', onMouseup)
