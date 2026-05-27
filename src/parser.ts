@@ -10,10 +10,16 @@ import type {
 import * as ExcelJS from 'exceljs'
 import * as numfmt from 'numfmt'
 
-export async function parseXlsx(bytes: ArrayBuffer | Uint8Array): Promise<ParseResult> {
+export async function parseXlsx(bytes: ArrayBuffer | Uint8Array, ext?: string): Promise<ParseResult> {
   const byteLen = bytes.byteLength
   if (byteLen === 0)
     return { ok: false, error: { kind: 'empty' } }
+
+  // CSV files must be parsed inline — ExcelJS's wb.csv reader expects a Node
+  // stream, which is not available in Obsidian's renderer process.
+  if (ext === 'csv') {
+    return parseCsv(bytes)
+  }
 
   const wb = new ExcelJS.Workbook()
   try {
@@ -34,6 +40,139 @@ export async function parseXlsx(bytes: ArrayBuffer | Uint8Array): Promise<ParseR
 
   const sheets: SheetSnapshot[] = wb.worksheets.map((ws: ExcelJS.Worksheet) => wsToSnapshot(ws))
   return { ok: true, sheets }
+}
+
+// ---------------------------------------------------------------------------
+// Inline CSV parser
+// Handles: double-quoted fields, embedded commas, embedded newlines, "" escape.
+// No external deps — keeps the bundle small and works in Obsidian's renderer.
+// ---------------------------------------------------------------------------
+
+function parseCsv(bytes: ArrayBuffer | Uint8Array): ParseResult {
+  // TextDecoder with 'utf-8' preserves the BOM character (U+FEFF) as the first
+  // code point. Strip it so it doesn't pollute the first cell's text.
+  const rawText = new TextDecoder('utf-8').decode(bytes)
+  const text = rawText.charCodeAt(0) === 0xFEFF ? rawText.slice(1) : rawText
+  if (text.trim().length === 0)
+    return { ok: false, error: { kind: 'empty' } }
+
+  const parsedRows = parseCsvText(text)
+  if (parsedRows.length === 0)
+    return { ok: false, error: { kind: 'empty' } }
+
+  const maxCol = parsedRows.reduce((m, r) => Math.max(m, r.length), 0)
+
+  const rows: RowSnapshot[] = parsedRows.map((rawCells) => {
+    const cells: CellSnapshot[] = []
+    for (let c = 0; c < maxCol; c++) {
+      const raw = rawCells[c] ?? ''
+      // Infer numeric type if the raw string parses as a finite number
+      const num = raw !== '' ? Number(raw) : NaN
+      const isNum = raw !== '' && Number.isFinite(num)
+      cells.push({ text: raw, type: isNum ? 'n' : 's' })
+    }
+    return { cells }
+  })
+
+  const cols: ColMeta[] = Array.from({ length: maxCol }, () => ({}))
+
+  const sheet: SheetSnapshot = {
+    name: 'CSV',
+    rows,
+    cols,
+    merges: [],
+    maxCol,
+  }
+
+  return { ok: true, sheets: [sheet] }
+}
+
+/**
+ * Parse CSV text into a 2-D array of string cells.
+ * RFC 4180-compatible: quoted fields may contain commas, newlines, and "" escapes.
+ */
+function parseCsvText(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let i = 0
+  const len = text.length
+
+  while (i < len) {
+    // Quoted field
+    if (text[i] === '"') {
+      i++ // skip opening quote
+      let field = ''
+      while (i < len) {
+        if (text[i] === '"') {
+          if (i + 1 < len && text[i + 1] === '"') {
+            // Escaped quote: "" -> "
+            field += '"'
+            i += 2
+          }
+          else {
+            // Closing quote
+            i++
+            break
+          }
+        }
+        else {
+          field += text[i]
+          i++
+        }
+      }
+      row.push(field)
+      // Consume trailing comma or newline after closing quote
+      if (i < len && text[i] === ',') {
+        i++
+      }
+      else if (i < len && text[i] === '\r') {
+        i++
+        if (i < len && text[i] === '\n')
+          i++
+        rows.push(row)
+        row = []
+      }
+      else if (i < len && text[i] === '\n') {
+        i++
+        rows.push(row)
+        row = []
+      }
+    }
+    // Unquoted field
+    else {
+      let field = ''
+      while (i < len && text[i] !== ',' && text[i] !== '\r' && text[i] !== '\n') {
+        field += text[i]
+        i++
+      }
+      row.push(field)
+      if (i < len && text[i] === ',') {
+        i++
+      }
+      else if (i < len && text[i] === '\r') {
+        i++
+        if (i < len && text[i] === '\n')
+          i++
+        rows.push(row)
+        row = []
+      }
+      else if (i < len && text[i] === '\n') {
+        i++
+        rows.push(row)
+        row = []
+      }
+    }
+  }
+
+  // Push the last row if it has content (handles files without trailing newline)
+  if (row.length > 0 || (rows.length === 0))
+    rows.push(row)
+
+  // Drop trailing empty rows
+  while (rows.length > 0 && rows[rows.length - 1].every(c => c === ''))
+    rows.pop()
+
+  return rows
 }
 
 function wsToSnapshot(ws: ExcelJS.Worksheet): SheetSnapshot {
