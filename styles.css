@@ -27,16 +27,20 @@
   font-size: 14px;
   color: var(--text-normal);
   table-layout: auto;
-  /* Obsidian's TextFileView container inherits user-select: none.
-     Explicitly re-enable selection on cell content so copy/paste works. */
-  user-select: text;
-  -webkit-user-select: text;
+  /* Disable native text selection — we handle copy via Cmd+C on a cell range. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .xlsx-viewer-cell {
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: text;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: cell;
+}
+
+/* Selection highlight — !important overrides inline style.backgroundColor from xlsx */
+.xlsx-viewer-table .is-selected {
+  background-color: rgba(33, 150, 243, 0.2) !important;
 }
 
 .xlsx-viewer-table th,
@@ -54,7 +58,7 @@
   text-align: right;
 }
 
-/* Sticky column header (A B C ...) */
+/* Sticky column header (A B C ...) — pointer cursor because clicking selects the column */
 .xlsx-viewer-table thead .xlsx-viewer-header-cell {
   position: sticky;
   top: 0;
@@ -65,9 +69,10 @@
   font-size: 12px;
   text-align: center;
   padding: 4px 8px;
+  cursor: pointer;
 }
 
-/* Sticky row header (1 2 3 ...) */
+/* Sticky row header (1 2 3 ...) — pointer cursor because clicking selects the row */
 .xlsx-viewer-row-header {
   position: sticky;
   left: 0;
@@ -79,6 +84,7 @@
   text-align: right;
   min-width: 40px;
   user-select: none;
+  cursor: pointer;
 }
 
 /* Top-left corner where the two stickies meet */

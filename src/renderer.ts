@@ -110,9 +110,12 @@ function renderTable(scrollEl: HTMLElement, sheet: SheetSnapshot): HTMLTableElem
   const thead = table.createTHead()
   const headTr = thead.insertRow()
   headTr.classList.add('xlsx-viewer-col-header')
-  headTr.appendChild(createHeaderCell(''))
-  for (let c = 0; c < sheet.maxCol; c++)
-    headTr.appendChild(createHeaderCell(colIndexToLetters(c)))
+  headTr.appendChild(createHeaderCell(''))  // corner — no data-row or data-col
+  for (let c = 0; c < sheet.maxCol; c++) {
+    const th = createHeaderCell(colIndexToLetters(c))
+    th.setAttribute('data-col', String(c))
+    headTr.appendChild(th)
+  }
 
   const tbody = table.createTBody()
   for (let r = 0; r < sheet.rows.length; r++)
@@ -138,6 +141,7 @@ function renderRow(row: RowSnapshot, rowIndex: number, sheet: SheetSnapshot): HT
   const rowNum = document.createElement('th')
   rowNum.className = 'xlsx-viewer-row-header'
   rowNum.textContent = String(rowIndex + 1)
+  rowNum.setAttribute('data-row', String(rowIndex))
   tr.appendChild(rowNum)
 
   const absorbed = absorbedSetForRow(sheet.merges, rowIndex)
@@ -149,6 +153,8 @@ function renderRow(row: RowSnapshot, rowIndex: number, sheet: SheetSnapshot): HT
 
     const cellData = row.cells[c] ?? { text: '', type: 'z' as const }
     const td = renderCell(cellData)
+    td.setAttribute('data-row', String(rowIndex))
+    td.setAttribute('data-col', String(c))
 
     const anchor = anchors.get(c)
     if (anchor) {

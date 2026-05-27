@@ -3,6 +3,7 @@ import type { SheetSnapshot } from './types'
 import { TextFileView } from 'obsidian'
 import { parseXlsx } from './parser'
 import { build, createRenderState, diff, type RenderState } from './renderer'
+import { attachSelection } from './selection'
 import { renderTabs } from './tabs'
 import { VIEW_TYPE } from './types'
 
@@ -12,6 +13,7 @@ export class XlsxViewerView extends TextFileView {
   private snapshots: SheetSnapshot[] | null = null
   private activeSheetIndex = 0
   private refreshTimer: number | null = null
+  private selectionDispose: (() => void) | null = null
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -47,6 +49,8 @@ export class XlsxViewerView extends TextFileView {
   }
 
   clear(): void {
+    this.selectionDispose?.()
+    this.selectionDispose = null
     this.contentEl.empty()
     this.renderState = null
     this.tabsEl = null
@@ -92,6 +96,8 @@ export class XlsxViewerView extends TextFileView {
     }
 
     if (initial || !this.renderState || !this.tabsEl) {
+      this.selectionDispose?.()
+      this.selectionDispose = null
       this.contentEl.empty()
       const root = this.contentEl.createDiv({ cls: 'xlsx-viewer-root' })
       const viewerEl = root.createDiv()
@@ -100,6 +106,7 @@ export class XlsxViewerView extends TextFileView {
       build(this.renderState, parsed.sheets, this.activeSheetIndex)
       this.snapshots = parsed.sheets
       renderTabs(this.tabsEl, parsed.sheets, this.activeSheetIndex, i => this.switchSheet(i))
+      this.attachSelectionLayer()
       return
     }
 
@@ -123,9 +130,27 @@ export class XlsxViewerView extends TextFileView {
   private switchSheet(index: number): void {
     if (!this.renderState || !this.snapshots || !this.tabsEl)
       return
+    this.selectionDispose?.()
+    this.selectionDispose = null
     this.activeSheetIndex = index
     build(this.renderState, this.snapshots, index)
     renderTabs(this.tabsEl, this.snapshots, index, i => this.switchSheet(i))
+    this.attachSelectionLayer()
+  }
+
+  private attachSelectionLayer(): void {
+    const rs = this.renderState
+    if (!rs?.tableEl || !rs.snapshots)
+      return
+    const snapshots = rs.snapshots
+    const activeIndex = rs.activeSheetIndex
+    const handle = attachSelection(
+      rs.tableEl,
+      () => snapshots[activeIndex]?.rows.length ?? 0,
+      () => snapshots[activeIndex]?.maxCol ?? 0,
+      (row, col) => snapshots[activeIndex]?.rows[row]?.cells[col]?.text ?? '',
+    )
+    this.selectionDispose = handle.dispose
   }
 
   private showMessage(text: string): void {
