@@ -6,6 +6,8 @@
  * removes all listeners — call it when the sheet is switched or the view closes.
  */
 
+import type { MergeRange } from './types'
+
 export interface SelectionHandle {
   dispose: () => void
 }
@@ -17,11 +19,45 @@ interface Range {
   endCol: number
 }
 
+/** Alias for the internal Range type, exposed via the SelectionRange name. */
+export type SelectionRange = Range
+
+/**
+ * Expand a range to fully cover any merged cells it overlaps.
+ * Iterates until the rectangle stabilises (expanding into one merge may
+ * cause overlap with another).
+ */
+function expandForMerges(r: Range, merges: MergeRange[]): Range {
+  let { startRow, startCol, endRow, endCol } = r
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const m of merges) {
+      const overlaps = !(m.e.r < startRow || m.s.r > endRow || m.e.c < startCol || m.s.c > endCol)
+      if (overlaps) {
+        const nsR = Math.min(startRow, m.s.r)
+        const nsC = Math.min(startCol, m.s.c)
+        const neR = Math.max(endRow, m.e.r)
+        const neC = Math.max(endCol, m.e.c)
+        if (nsR !== startRow || nsC !== startCol || neR !== endRow || neC !== endCol) {
+          startRow = nsR
+          startCol = nsC
+          endRow = neR
+          endCol = neC
+          changed = true
+        }
+      }
+    }
+  }
+  return { startRow, startCol, endRow, endCol }
+}
+
 export function attachSelection(
   tableEl: HTMLTableElement,
   getRowCount: () => number,
   getColCount: () => number,
   getCellText: (row: number, col: number) => string,
+  getMerges: () => MergeRange[] = () => [],
 ): SelectionHandle {
   let currentRange: Range | null = null
   let dragging = false
@@ -94,8 +130,9 @@ export function attachSelection(
   }
 
   function setRange(range: Range): void {
-    currentRange = range
-    applyHighlight(range)
+    const expanded = expandForMerges(normalise(range), getMerges())
+    currentRange = expanded
+    applyHighlight(expanded)
   }
 
   /** Find the cell under a pointer position, even when mouse is between cells. */
@@ -130,7 +167,18 @@ export function attachSelection(
       if (coords) {
         e.preventDefault()
         dragging = true
-        setRange({ startRow: coords.row, startCol: coords.col, endRow: coords.row, endCol: coords.col })
+        if (e.shiftKey && currentRange) {
+          // Shift-click: extend the existing selection to include the new cell
+          setRange({
+            startRow: currentRange.startRow,
+            startCol: currentRange.startCol,
+            endRow: coords.row,
+            endCol: coords.col,
+          })
+        }
+        else {
+          setRange({ startRow: coords.row, startCol: coords.col, endRow: coords.row, endCol: coords.col })
+        }
         return
       }
 
@@ -206,7 +254,7 @@ export function attachSelection(
         return
     }
 
-    const { startRow, startCol, endRow, endCol } = normalise(currentRange)
+    const { startRow, startCol, endRow, endCol } = expandForMerges(normalise(currentRange), getMerges())
     const tsvLines: string[] = []
     const htmlRows: string[] = []
     for (let r = startRow; r <= endRow; r++) {

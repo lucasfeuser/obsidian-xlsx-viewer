@@ -164,6 +164,7 @@ export class XlsxViewerView extends FileView {
       () => snapshots[activeIndex]?.rows.length ?? 0,
       () => snapshots[activeIndex]?.maxCol ?? 0,
       (row, col) => snapshots[activeIndex]?.rows[row]?.cells[col]?.text ?? '',
+      () => snapshots[activeIndex]?.merges ?? [],
     )
     this.selectionDispose = handle.dispose
   }
