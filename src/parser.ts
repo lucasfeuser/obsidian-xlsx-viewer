@@ -171,12 +171,18 @@ function formatCellText(cell: ExcelJS.Cell, raw: ResolvedValue): string {
   if (typeof raw === 'boolean')
     return raw ? 'TRUE' : 'FALSE'
 
-  // Number or Date — apply number format if present
+  // Number or Date — apply number format if present.
+  // Dates need TZ normalization: ExcelJS parses Excel's timezone-naive
+  // date serials into Date objects whose UTC components match the
+  // spreadsheet's intended display values. numfmt formats using local
+  // components, so we shift the UTC parts into local-time so the
+  // displayed date matches what Excel itself would show.
+  const valueForFormat = raw instanceof Date ? localizeUtcDate(raw) : raw
   const fmtCode = cell.numFmt
   if (fmtCode && fmtCode !== 'General') {
     try {
       // numfmt.format(fmtCode, value) -> string
-      const formatted = numfmt.format(fmtCode, raw as number | Date)
+      const formatted = numfmt.format(fmtCode, valueForFormat as number | Date)
       if (typeof formatted === 'string')
         return formatted
     }
@@ -186,12 +192,35 @@ function formatCellText(cell: ExcelJS.Cell, raw: ResolvedValue): string {
   }
 
   // Fallbacks
-  if (raw instanceof Date)
-    return raw.toISOString().slice(0, 10)
-  if (typeof raw === 'number')
-    return String(raw)
+  if (valueForFormat instanceof Date) {
+    const d = valueForFormat
+    const yyyy = d.getFullYear().toString().padStart(4, '0')
+    const mm = (d.getMonth() + 1).toString().padStart(2, '0')
+    const dd = d.getDate().toString().padStart(2, '0')
+    return `${yyyy}-${mm}-${dd}`
+  }
+  if (typeof valueForFormat === 'number')
+    return String(valueForFormat)
 
-  return String(raw)
+  return String(valueForFormat)
+}
+
+/**
+ * Treat a Date whose UTC fields hold the intended display values as if those
+ * fields were local-time fields. Required because Excel date serials are
+ * timezone-naive but JavaScript Date is timezone-aware, and numfmt formats
+ * Dates using their local components.
+ */
+function localizeUtcDate(d: Date): Date {
+  return new Date(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+    d.getUTCSeconds(),
+    d.getUTCMilliseconds(),
+  )
 }
 
 function extractStyle(cell: ExcelJS.Cell): CellStyle | undefined {
