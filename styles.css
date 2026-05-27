@@ -27,6 +27,16 @@
   font-size: 14px;
   color: var(--text-normal);
   table-layout: auto;
+  /* Obsidian's TextFileView container inherits user-select: none.
+     Explicitly re-enable selection on cell content so copy/paste works. */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.xlsx-viewer-cell {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .xlsx-viewer-table th,
