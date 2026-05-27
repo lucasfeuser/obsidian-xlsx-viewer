@@ -207,16 +207,35 @@ export function attachSelection(
     }
 
     const { startRow, startCol, endRow, endCol } = normalise(currentRange)
-    const lines: string[] = []
+    const tsvLines: string[] = []
+    const htmlRows: string[] = []
     for (let r = startRow; r <= endRow; r++) {
       const cells: string[] = []
-      for (let c = startCol; c <= endCol; c++)
-        cells.push(getCellText(r, c))
-      lines.push(cells.join('\t'))
+      const htmlCells: string[] = []
+      const tag = r === startRow ? 'th' : 'td'
+      for (let c = startCol; c <= endCol; c++) {
+        const text = getCellText(r, c)
+        cells.push(text)
+        htmlCells.push(`<${tag}>${escapeHtml(text)}</${tag}>`)
+      }
+      tsvLines.push(cells.join('\t'))
+      htmlRows.push(`<tr>${htmlCells.join('')}</tr>`)
     }
 
     e.preventDefault()
-    e.clipboardData?.setData('text/plain', lines.join('\n'))
+    // text/plain → TSV for external apps (terminals, text editors, Excel)
+    e.clipboardData?.setData('text/plain', tsvLines.join('\n'))
+    // text/html → table that Obsidian's paste handler converts to a markdown table.
+    // First row uses <th> so the markdown converter generates the header row.
+    e.clipboardData?.setData('text/html', `<table>${htmlRows.join('')}</table>`)
+  }
+
+  function escapeHtml(s: string): string {
+    return s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
   }
 
   // ---------- wire up ----------
