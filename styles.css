@@ -138,3 +138,53 @@
   white-space: pre-wrap;
   text-align: center;
 }
+
+/* Resize handles — the rightmost HANDLE_HIT pixels of column headers and
+   bottom-most pixels of row headers are resize zones. The JS sets the cursor
+   dynamically on mousemove; these rules ensure the cursor change is visible
+   even before the JS fires on the first move event. */
+.xlsx-viewer-table thead .xlsx-viewer-header-cell {
+  /* position: relative so the ::after pseudo-element is anchored correctly */
+  position: relative;
+}
+
+/* Visual drag indicator — a thin line at the right edge of column headers */
+.xlsx-viewer-table thead .xlsx-viewer-header-cell[data-col]::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 4px;
+  height: 100%;
+  cursor: col-resize;
+  /* Invisible by default, shows on hover */
+  background: transparent;
+  transition: background 100ms;
+}
+
+.xlsx-viewer-table thead .xlsx-viewer-header-cell[data-col]:hover::after {
+  background: var(--interactive-accent);
+  opacity: 0.5;
+}
+
+/* Visual drag indicator — a thin line at the bottom of row headers */
+.xlsx-viewer-row-header {
+  position: relative;
+}
+
+.xlsx-viewer-row-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  cursor: row-resize;
+  background: transparent;
+  transition: background 100ms;
+}
+
+.xlsx-viewer-row-header:hover::after {
+  background: var(--interactive-accent);
+  opacity: 0.5;
+}

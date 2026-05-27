@@ -3,6 +3,7 @@ import type { SheetSnapshot } from './types'
 import { FileView } from 'obsidian'
 import { parseXlsx } from './parser'
 import { build, createRenderState, diff, type RenderState } from './renderer'
+import { attachResize } from './resize'
 import { attachSelection } from './selection'
 import { renderTabs } from './tabs'
 import { VIEW_TYPE } from './types'
@@ -25,6 +26,7 @@ export class XlsxViewerView extends FileView {
   private activeSheetIndex = 0
   private refreshTimer: number | null = null
   private selectionDispose: (() => void) | null = null
+  private resizeDispose: (() => void) | null = null
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
@@ -74,6 +76,8 @@ export class XlsxViewerView extends FileView {
     }
     this.selectionDispose?.()
     this.selectionDispose = null
+    this.resizeDispose?.()
+    this.resizeDispose = null
     this.contentEl.empty()
     this.renderState = null
     this.tabsEl = null
@@ -104,7 +108,7 @@ export class XlsxViewerView extends FileView {
       return
     }
 
-    const parsed = await parseXlsx(bytes)
+    const parsed = await parseXlsx(bytes, this.file?.extension)
     if (!parsed.ok) {
       this.showError(parsed.error)
       return
@@ -122,6 +126,7 @@ export class XlsxViewerView extends FileView {
       this.snapshots = parsed.sheets
       renderTabs(this.tabsEl, parsed.sheets, this.activeSheetIndex, i => this.switchSheet(i))
       this.attachSelectionLayer()
+      this.attachResizeLayer()
       return
     }
 
@@ -147,10 +152,13 @@ export class XlsxViewerView extends FileView {
       return
     this.selectionDispose?.()
     this.selectionDispose = null
+    this.resizeDispose?.()
+    this.resizeDispose = null
     this.activeSheetIndex = index
     build(this.renderState, this.snapshots, index)
     renderTabs(this.tabsEl, this.snapshots, index, i => this.switchSheet(i))
     this.attachSelectionLayer()
+    this.attachResizeLayer()
   }
 
   private attachSelectionLayer(): void {
@@ -167,6 +175,21 @@ export class XlsxViewerView extends FileView {
       () => snapshots[activeIndex]?.merges ?? [],
     )
     this.selectionDispose = handle.dispose
+  }
+
+  private attachResizeLayer(): void {
+    const rs = this.renderState
+    if (!rs?.tableEl || !rs.snapshots)
+      return
+    const snapshots = rs.snapshots
+    const activeIndex = rs.activeSheetIndex
+    const handle = attachResize(
+      rs.tableEl,
+      () => snapshots[activeIndex]?.rows.length ?? 0,
+      () => snapshots[activeIndex]?.maxCol ?? 0,
+      (row, col) => snapshots[activeIndex]?.rows[row]?.cells[col]?.text ?? '',
+    )
+    this.resizeDispose = handle.dispose
   }
 
   private showMessage(text: string): void {
