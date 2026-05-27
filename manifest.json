@@ -1,0 +1,10 @@
+{
+  "id": "xlsx-viewer",
+  "name": "XLSX Viewer",
+  "version": "0.1.0",
+  "minAppVersion": "1.1.0",
+  "description": "Live, read-only viewer for .xlsx, .xlsm, and .csv files. Watches the source file for changes and re-renders in place. Cell text is selectable for copy and paste.",
+  "author": "Lucas Feuser",
+  "authorUrl": "https://github.com/lucasfeuser",
+  "isDesktopOnly": true
+}
