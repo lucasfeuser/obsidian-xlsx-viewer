@@ -1,13 +1,24 @@
-import type { WorkspaceLeaf } from 'obsidian'
+import type { TFile, WorkspaceLeaf } from 'obsidian'
 import type { SheetSnapshot } from './types'
-import { TextFileView } from 'obsidian'
+import { FileView } from 'obsidian'
 import { parseXlsx } from './parser'
 import { build, createRenderState, diff, type RenderState } from './renderer'
 import { attachSelection } from './selection'
 import { renderTabs } from './tabs'
 import { VIEW_TYPE } from './types'
 
-export class XlsxViewerView extends TextFileView {
+/**
+ * Read-only viewer for xlsx/xlsm/csv files.
+ *
+ * IMPORTANT: We extend FileView (not TextFileView). TextFileView is for text
+ * files like .md — it reads the file as a string into setViewData, expects
+ * getViewData to return the current content, and writes that string back on
+ * any dirty/save trigger. For binary files like xlsx, that round-trip turns
+ * the file into either a mangled string or an empty string. We don't want
+ * any writeback at all, so we use FileView's onLoadFile / onUnloadFile
+ * lifecycle which never persists.
+ */
+export class XlsxViewerView extends FileView {
   private renderState: RenderState | null = null
   private tabsEl: HTMLElement | null = null
   private snapshots: SheetSnapshot[] | null = null
@@ -17,6 +28,8 @@ export class XlsxViewerView extends TextFileView {
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
+    this.allowNoFile = false
+    this.navigation = false
   }
 
   getViewType(): string {
@@ -27,11 +40,7 @@ export class XlsxViewerView extends TextFileView {
     return this.file?.basename ?? 'XLSX'
   }
 
-  getViewData(): string {
-    return ''
-  }
-
-  async setViewData(_data: string, _clear: boolean): Promise<void> {
+  async onLoadFile(_file: TFile): Promise<void> {
     await this.refresh(true)
 
     this.registerEvent(
@@ -48,7 +57,19 @@ export class XlsxViewerView extends TextFileView {
     )
   }
 
-  clear(): void {
+  async onUnloadFile(_file: TFile): Promise<void> {
+    this.disposeView()
+  }
+
+  async onClose(): Promise<void> {
+    this.disposeView()
+  }
+
+  private disposeView(): void {
+    if (this.refreshTimer !== null) {
+      window.clearTimeout(this.refreshTimer)
+      this.refreshTimer = null
+    }
     this.selectionDispose?.()
     this.selectionDispose = null
     this.contentEl.empty()
@@ -56,14 +77,6 @@ export class XlsxViewerView extends TextFileView {
     this.tabsEl = null
     this.snapshots = null
     this.activeSheetIndex = 0
-  }
-
-  async onClose(): Promise<void> {
-    if (this.refreshTimer !== null) {
-      window.clearTimeout(this.refreshTimer)
-      this.refreshTimer = null
-    }
-    this.clear()
   }
 
   private scheduleRefresh(): void {
@@ -158,7 +171,7 @@ export class XlsxViewerView extends TextFileView {
     // clearing the DOM. Without this, opening a corrupt or empty file after
     // a successful one leaks event handlers that hold references to the
     // now-detached table and can interfere with other open xlsx views.
-    this.clear()
+    this.disposeView()
     this.contentEl.createDiv({ cls: 'xlsx-viewer-empty', text })
   }
 
