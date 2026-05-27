@@ -1,145 +1,287 @@
-import * as XLSX from 'xlsx'
 import type {
   CellSnapshot,
   CellStyle,
   ColMeta,
+  MergeRange,
   ParseResult,
   RowSnapshot,
   SheetSnapshot,
 } from './types'
+import * as ExcelJS from 'exceljs'
+import * as numfmt from 'numfmt'
 
-export function parseXlsx(bytes: ArrayBuffer | Uint8Array): ParseResult {
-  const byteLen = bytes instanceof ArrayBuffer ? bytes.byteLength : bytes.byteLength
-  if (byteLen === 0) {
+export async function parseXlsx(bytes: ArrayBuffer | Uint8Array): Promise<ParseResult> {
+  const byteLen = bytes.byteLength
+  if (byteLen === 0)
     return { ok: false, error: { kind: 'empty' } }
-  }
 
-  let wb: XLSX.WorkBook
+  const wb = new ExcelJS.Workbook()
   try {
-    const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes
-    wb = XLSX.read(data, {
-      type: 'array',
-      cellStyles: true,
-      cellDates: true,
-      cellNF: true,
-    })
+    const buf = bytes instanceof ArrayBuffer
+      ? bytes
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+    await wb.xlsx.load(buf)
   }
   catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    if (/password|encrypt/i.test(msg)) {
+    if (/password|encrypt/i.test(msg))
       return { ok: false, error: { kind: 'password-protected', message: msg } }
-    }
     return { ok: false, error: { kind: 'corrupt', message: msg } }
   }
 
-  if (!wb.SheetNames || wb.SheetNames.length === 0) {
+  if (wb.worksheets.length === 0)
     return { ok: false, error: { kind: 'no-sheets' } }
-  }
 
-  const sheets: SheetSnapshot[] = wb.SheetNames.map(name =>
-    wsToSnapshot(name, wb.Sheets[name]),
-  )
-
+  const sheets: SheetSnapshot[] = wb.worksheets.map((ws: ExcelJS.Worksheet) => wsToSnapshot(ws))
   return { ok: true, sheets }
 }
 
-function wsToSnapshot(name: string, ws: XLSX.WorkSheet): SheetSnapshot {
-  const ref = ws['!ref']
-  if (!ref) {
-    return { name, rows: [], cols: [], merges: [], maxCol: 0 }
-  }
+function wsToSnapshot(ws: ExcelJS.Worksheet): SheetSnapshot {
+  const maxCol = ws.columnCount || 0
+  const maxRow = ws.rowCount || 0
 
-  const range = XLSX.utils.decode_range(ref)
   const rows: RowSnapshot[] = []
-
-  for (let r = range.s.r; r <= range.e.r; r++) {
+  for (let r = 1; r <= maxRow; r++) {
+    const row = ws.getRow(r)
     const cells: CellSnapshot[] = []
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const addr = XLSX.utils.encode_cell({ r, c })
-      const cell = ws[addr] as XLSX.CellObject | undefined
-      if (!cell) {
-        cells[c - range.s.c] = { text: '', type: 'z' }
-        continue
-      }
-      cells[c - range.s.c] = cellToSnapshot(cell)
+    for (let c = 1; c <= maxCol; c++) {
+      const cell = row.getCell(c)
+      cells[c - 1] = cellToSnapshot(cell)
     }
-    rows.push({ cells })
+    rows.push({ cells, height: row.height })
   }
 
   const cols: ColMeta[] = []
-  const wsCols = (ws['!cols'] as Array<{ wpx?: number, wch?: number } | undefined>) ?? []
-  for (let c = range.s.c; c <= range.e.c; c++) {
-    const meta = wsCols[c]
-    cols.push({ width: meta?.wpx ?? (meta?.wch !== undefined ? meta.wch * 7 : undefined) })
+  for (let c = 1; c <= maxCol; c++) {
+    const col = ws.getColumn(c)
+    cols.push({ width: typeof col.width === 'number' ? col.width * 7 : undefined })
   }
 
-  const merges = ((ws['!merges'] as XLSX.Range[]) ?? []).map(m => ({
-    s: { r: m.s.r, c: m.s.c },
-    e: { r: m.e.r, c: m.e.c },
-  }))
+  const merges: MergeRange[] = []
+  const mergeStrs: string[] = (ws.model as unknown as { merges?: string[] }).merges ?? []
+  for (const range of mergeStrs) {
+    const parsed = parseRange(range)
+    if (parsed)
+      merges.push(parsed)
+  }
 
-  return { name, rows, cols, merges, maxCol: range.e.c - range.s.c + 1 }
-}
-
-function cellToSnapshot(cell: XLSX.CellObject): CellSnapshot {
-  const text = cell.w ?? (cell.v !== undefined ? String(cell.v) : '')
   return {
-    text,
-    style: extractStyle(cell),
-    type: (cell.t as CellSnapshot['type']) ?? 'z',
+    name: ws.name,
+    rows,
+    cols,
+    merges,
+    maxCol,
   }
 }
 
-function extractStyle(cell: XLSX.CellObject): CellStyle | undefined {
-  // SheetJS attaches style under `s` when cellStyles is true. The shape is
-  // not fully typed in @types/xlsx — cast through `any` and read defensively.
-  const s = (cell as unknown as { s?: Record<string, any> }).s
-  if (!s)
-    return undefined
+function parseRange(range: string): MergeRange | null {
+  // e.g. "A1:D1" -> { s: { r:0, c:0 }, e: { r:0, c:3 } }
+  const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range)
+  if (!m)
+    return null
+  return {
+    s: { r: Number(m[2]) - 1, c: colLettersToIndex(m[1]) },
+    e: { r: Number(m[4]) - 1, c: colLettersToIndex(m[3]) },
+  }
+}
+
+function colLettersToIndex(letters: string): number {
+  let n = 0
+  for (let i = 0; i < letters.length; i++)
+    n = n * 26 + (letters.charCodeAt(i) - 64)
+  return n - 1
+}
+
+function resolveRaw(value: ExcelJS.CellValue): Exclude<ExcelJS.CellValue, ExcelJS.CellFormulaValue | ExcelJS.CellSharedFormulaValue> {
+  if (value === null || value === undefined)
+    return null
+  if (
+    typeof value === 'object'
+    && value !== null
+    && ('formula' in value || 'sharedFormula' in value)
+  ) {
+    const fv = value as ExcelJS.CellFormulaValue
+    return fv.result ?? null
+  }
+  return value as Exclude<ExcelJS.CellValue, ExcelJS.CellFormulaValue | ExcelJS.CellSharedFormulaValue>
+}
+
+function cellToSnapshot(cell: ExcelJS.Cell): CellSnapshot {
+  const raw = resolveRaw(cell.value)
+  let type: CellSnapshot['type'] = 'z'
+
+  if (raw === null || raw === undefined) {
+    type = 'z'
+  }
+  else if (typeof raw === 'number') {
+    type = 'n'
+  }
+  else if (typeof raw === 'boolean') {
+    type = 'b'
+  }
+  else if (raw instanceof Date) {
+    type = 'd'
+  }
+  else if (typeof raw === 'string') {
+    type = 's'
+  }
+  else if (typeof raw === 'object') {
+    // CellRichTextValue, CellHyperlinkValue, CellErrorValue
+    if ('error' in raw) {
+      type = 'e'
+    }
+    else if ('richText' in raw || 'text' in raw) {
+      type = 's'
+    }
+  }
+
+  return {
+    text: formatCellText(cell, raw),
+    style: extractStyle(cell),
+    type,
+  }
+}
+
+type ResolvedValue = Exclude<ExcelJS.CellValue, ExcelJS.CellFormulaValue | ExcelJS.CellSharedFormulaValue>
+
+function formatCellText(cell: ExcelJS.Cell, raw: ResolvedValue): string {
+  if (raw === null || raw === undefined)
+    return ''
+
+  // Rich text — concatenate runs
+  if (typeof raw === 'object' && 'richText' in raw) {
+    return (raw as ExcelJS.CellRichTextValue).richText.map((r: ExcelJS.RichText) => r.text).join('')
+  }
+
+  // Hyperlink — display text
+  if (typeof raw === 'object' && 'text' in raw && 'hyperlink' in raw) {
+    return (raw as ExcelJS.CellHyperlinkValue).text
+  }
+
+  // Error value
+  if (typeof raw === 'object' && 'error' in raw) {
+    return (raw as ExcelJS.CellErrorValue).error
+  }
+
+  // Strings — as-is
+  if (typeof raw === 'string')
+    return raw
+
+  // Booleans
+  if (typeof raw === 'boolean')
+    return raw ? 'TRUE' : 'FALSE'
+
+  // Number or Date — apply number format if present
+  const fmtCode = cell.numFmt
+  if (fmtCode && fmtCode !== 'General') {
+    try {
+      // numfmt.format(fmtCode, value) -> string
+      const formatted = numfmt.format(fmtCode, raw as number | Date)
+      if (typeof formatted === 'string')
+        return formatted
+    }
+    catch {
+      // Fall through to defaults
+    }
+  }
+
+  // Fallbacks
+  if (raw instanceof Date)
+    return raw.toISOString().slice(0, 10)
+  if (typeof raw === 'number')
+    return String(raw)
+
+  return String(raw)
+}
+
+function extractStyle(cell: ExcelJS.Cell): CellStyle | undefined {
   const style: CellStyle = {}
 
-  // Fill / background
-  const fillRgb = s.fgColor?.rgb ?? s.bgColor?.rgb
-  if (fillRgb && fillRgb !== 'FFFFFF' && fillRgb !== 'FFFFFFFF')
-    style.bg = rgbToCss(fillRgb)
+  // Fill (background)
+  const fill = cell.fill
+  if (fill && fill.type === 'pattern') {
+    const patternFill = fill as ExcelJS.FillPattern
+    if (patternFill.pattern === 'solid' && patternFill.fgColor) {
+      const argb = patternFill.fgColor.argb
+      if (argb) {
+        const rgb = stripAlpha(argb)
+        if (rgb.toUpperCase() !== 'FFFFFF')
+          style.bg = `#${rgb}`
+      }
+    }
+  }
 
   // Font
-  if (s.font?.bold)
-    style.bold = true
-  if (s.font?.italic)
-    style.italic = true
-  if (s.font?.underline)
-    style.underline = true
-  if (s.font?.color?.rgb)
-    style.fg = rgbToCss(s.font.color.rgb)
-  if (s.font?.name)
-    style.fontFamily = s.font.name
-  if (typeof s.font?.sz === 'number')
-    style.fontSize = s.font.sz
+  const font = cell.font
+  if (font) {
+    if (font.bold)
+      style.bold = true
+    if (font.italic)
+      style.italic = true
+    if (font.underline)
+      style.underline = true
+    if (font.name)
+      style.fontFamily = font.name
+    if (typeof font.size === 'number')
+      style.fontSize = font.size
+    if (font.color?.argb) {
+      const rgb = stripAlpha(font.color.argb)
+      if (rgb.toUpperCase() !== '000000')
+        style.fg = `#${rgb}`
+    }
+  }
 
   // Alignment
-  const h = s.alignment?.horizontal
-  if (h === 'left' || h === 'center' || h === 'right')
-    style.alignH = h
-  const v = s.alignment?.vertical
-  if (v === 'top' || v === 'middle' || v === 'bottom')
-    style.alignV = v
+  const align = cell.alignment
+  if (align) {
+    const h = align.horizontal
+    if (h === 'left' || h === 'center' || h === 'right')
+      style.alignH = h
+    const v = align.vertical
+    if (v === 'top' || v === 'middle' || v === 'bottom')
+      style.alignV = v
+  }
 
-  // Borders (simplified — any side present renders as a thin grey line)
-  if (s.border?.top?.style)
-    style.borderTop = '1px solid var(--background-modifier-border)'
-  if (s.border?.bottom?.style)
-    style.borderBottom = '1px solid var(--background-modifier-border)'
-  if (s.border?.left?.style)
-    style.borderLeft = '1px solid var(--background-modifier-border)'
-  if (s.border?.right?.style)
-    style.borderRight = '1px solid var(--background-modifier-border)'
+  // Borders
+  const border = cell.border
+  if (border) {
+    if (border.top?.style)
+      style.borderTop = renderBorder(border.top)
+    if (border.bottom?.style)
+      style.borderBottom = renderBorder(border.bottom)
+    if (border.left?.style)
+      style.borderLeft = renderBorder(border.left)
+    if (border.right?.style)
+      style.borderRight = renderBorder(border.right)
+  }
 
   return Object.keys(style).length > 0 ? style : undefined
 }
 
-function rgbToCss(rgb: string): string {
-  // SheetJS RGB is either "RRGGBB" or "AARRGGBB". Strip alpha if present.
-  const hex = rgb.length === 8 ? rgb.slice(2) : rgb
-  return `#${hex}`
+function renderBorder(side: Partial<ExcelJS.Border>): string {
+  const width = borderThickness(side.style)
+  const color = side.color?.argb
+    ? `#${stripAlpha(side.color.argb)}`
+    : 'var(--background-modifier-border)'
+  return `${width}px solid ${color}`
+}
+
+function borderThickness(style: ExcelJS.BorderStyle | undefined): number {
+  switch (style) {
+    case 'thick':
+    case 'medium':
+    case 'mediumDashed':
+    case 'mediumDashDot':
+    case 'mediumDashDotDot':
+      return 2
+    case 'double':
+      return 3
+    default:
+      return 1
+  }
+}
+
+function stripAlpha(argb: string): string {
+  // ARGB is 8 chars (AARRGGBB) — drop the first two (alpha)
+  return argb.length === 8 ? argb.slice(2) : argb
 }

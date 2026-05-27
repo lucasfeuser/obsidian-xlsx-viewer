@@ -104,7 +104,7 @@ export class XlsxViewerView extends FileView {
       return
     }
 
-    const parsed = parseXlsx(bytes)
+    const parsed = await parseXlsx(bytes)
     if (!parsed.ok) {
       this.showError(parsed.error)
       return
