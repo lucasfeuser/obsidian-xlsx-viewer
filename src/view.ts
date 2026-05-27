@@ -154,10 +154,12 @@ export class XlsxViewerView extends TextFileView {
   }
 
   private showMessage(text: string): void {
-    this.contentEl.empty()
+    // Dispose any prior selection layer's document-level listeners before
+    // clearing the DOM. Without this, opening a corrupt or empty file after
+    // a successful one leaks event handlers that hold references to the
+    // now-detached table and can interfere with other open xlsx views.
+    this.clear()
     this.contentEl.createDiv({ cls: 'xlsx-viewer-empty', text })
-    this.renderState = null
-    this.tabsEl = null
   }
 
   private showError(error: { kind: string, message?: string }): void {
