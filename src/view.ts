@@ -29,7 +29,9 @@ export class XlsxViewerView extends FileView {
   constructor(leaf: WorkspaceLeaf) {
     super(leaf)
     this.allowNoFile = false
-    this.navigation = false
+    // navigation = true lets Obsidian reuse this tab when the user opens
+    // a different xlsx from the file explorer, instead of opening a new tab.
+    this.navigation = true
   }
 
   getViewType(): string {
