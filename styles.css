@@ -43,6 +43,17 @@
   background-color: rgba(33, 150, 243, 0.2) !important;
 }
 
+/* Resize cursor — driven from a body-level data attribute so it overrides
+   the per-cell `cursor: cell` / `cursor: pointer` rules below. */
+body[data-xlsx-resize="col"],
+body[data-xlsx-resize="col"] * {
+  cursor: col-resize !important;
+}
+body[data-xlsx-resize="row"],
+body[data-xlsx-resize="row"] * {
+  cursor: row-resize !important;
+}
+
 .xlsx-viewer-table th,
 .xlsx-viewer-table td {
   border: 1px solid var(--background-modifier-border);

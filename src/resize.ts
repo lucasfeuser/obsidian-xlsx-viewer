@@ -249,7 +249,7 @@ export function attachResize(
     // whatever element is underneath (document-level listener).
     if (!tableEl.matches(':hover')) {
       if (hoverHandle) {
-        tableEl.style.cursor = ''
+        document.body.removeAttribute('data-xlsx-resize')
         hoverHandle = null
       }
       return
@@ -257,12 +257,12 @@ export function attachResize(
 
     const hit = hitTest(e.clientX, e.clientY)
     if (hit) {
-      tableEl.style.cursor = hit.kind === 'col' ? 'col-resize' : 'row-resize'
+      document.body.setAttribute('data-xlsx-resize', hit.kind)
       hoverHandle = { kind: hit.kind }
     }
     else {
       if (hoverHandle) {
-        tableEl.style.cursor = ''
+        document.body.removeAttribute('data-xlsx-resize')
         hoverHandle = null
       }
     }
@@ -338,7 +338,7 @@ export function attachResize(
       tableEl.removeEventListener('dblclick', onDblclick, true)
       drag = null
       hoverHandle = null
-      tableEl.style.cursor = ''
+      document.body.removeAttribute('data-xlsx-resize')
     },
   }
 }
